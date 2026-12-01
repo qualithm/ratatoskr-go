@@ -691,7 +691,8 @@ jobs:
             exit 1
           fi
 
-          yq eval --inplace '.ratatoskr.image.tag = strenv(TAG) | .ratatoskr.image.digest = strenv(DIGEST)' "$values_file"
+          # A version comment beside the tag would go stale, so any left from before is cleared.
+          yq eval --inplace '.ratatoskr.image.tag = strenv(TAG) | .ratatoskr.image.tag line_comment = "" | .ratatoskr.image.digest = strenv(DIGEST)' "$values_file"
 
           echo "Updated lgtm image in values.yaml to: ${TAG}@${DIGEST}"
 
