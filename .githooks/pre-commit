@@ -1,35 +1,25 @@
 #!/bin/sh
-
+# Runs exactly the commands in .claude/checks.json, which match CI.
+# Enable once per clone: git config core.hooksPath .githooks
 set -e
 
-echo "Running pre-commit checks..."
-
-echo "→ Running gofmt..."
-out=$(gofmt -s -l .)
-if [ -n "$out" ]; then
-  echo "✗ gofmt found unformatted files:"
-  echo "$out"
-  exit 1
-fi
-
-echo "→ Running go vet..."
-go vet ./...
-
-if command -v golangci-lint > /dev/null 2>&1; then
-  echo "→ Running golangci-lint..."
-  golangci-lint run
+# Refuse staged secrets before the checks; CI's gitleaks scan stays the authoritative one.
+echo "→ Scanning staged changes for secrets..."
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --no-banner --exit-code 1
 else
-  echo "⚠ golangci-lint not installed, skipping"
+  echo "  gitleaks isn't installed, so staged changes weren't scanned"
 fi
 
-echo "→ Running go test..."
-go test -race -count=1 ./...
+exec python3 - <<'PY'
+import json
+import subprocess
+import sys
 
-if command -v govulncheck > /dev/null 2>&1; then
-  echo "→ Running govulncheck..."
-  govulncheck ./...
-else
-  echo "⚠ govulncheck not installed, skipping vulnerability scan"
-fi
-
-echo "✓ All pre-commit checks passed!"
+with open(".claude/checks.json", encoding="utf-8") as file:
+    commands = json.load(file)["commands"]
+for command in commands:
+    print(f"==> {command['run']}", flush=True)
+    if subprocess.run(command["run"], shell=True, check=False, cwd=command.get("dir", ".")).returncode != 0:
+        sys.exit(1)
+PY
