@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -473,5 +474,68 @@ func TestShutdownWhileRetryPending(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not return with a retry pending")
+	}
+}
+
+func TestCatalogRefreshTickCallsOnRefreshFirst(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, dir, "a.yaml", "groups: []")
+
+	var (
+		mu     sync.Mutex
+		events []string
+	)
+	record := func(e string) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, e)
+	}
+	clock := &fakeClock{now: time.Unix(0, 0)}
+	resultC := make(chan struct{}, 16)
+	w, err := watcher.New(watcher.Config{
+		Inputs: runner.Inputs{PromRulesPaths: []string{dir}},
+		Run: func(context.Context, runner.Inputs) (*runner.Result, error) {
+			record("run")
+			return &runner.Result{}, nil
+		},
+		OnResult:       func(*runner.Result, error) { resultC <- struct{}{} },
+		OnRefresh:      func() { record("refresh") },
+		Debounce:       50 * time.Millisecond,
+		CatalogRefresh: time.Hour,
+		Clock:          clock,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+
+	waitForResult(t, resultC, 2*time.Second)
+	deadline := time.Now().Add(2 * time.Second)
+	var tk *fakeTicker
+	for tk == nil && time.Now().Before(deadline) {
+		if tk = clock.getTicker(); tk == nil {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if tk == nil {
+		cancel()
+		<-done
+		t.Fatal("ticker never created")
+	}
+	tk.c <- time.Unix(60, 0)
+	waitForResult(t, resultC, 2*time.Second)
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got := strings.Join(events, ","); got != "run,refresh,run" {
+		t.Fatalf("events = %s, want run,refresh,run", got)
 	}
 }
