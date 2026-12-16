@@ -70,6 +70,11 @@ type Config struct {
 	// metrics / labels added to Mimir / Loki out-of-band.
 	CatalogRefresh time.Duration
 
+	// OnRefresh is optional; called on each catalog-refresh tick just
+	// before that tick's pass, so the caller can drop its cached catalog
+	// and the pass sees upstream as it is now.
+	OnRefresh func()
+
 	// RetryInitial is the wait before re-running a pass whose RunFunc
 	// returned an error. It doubles after each further failure, up to
 	// RetryMax, and resets on success. Default 1s when zero.
@@ -248,6 +253,9 @@ func (w *Watcher) Run(ctx context.Context) error {
 			pass()
 
 		case <-refreshC:
+			if w.cfg.OnRefresh != nil {
+				w.cfg.OnRefresh()
+			}
 			pass()
 
 		case <-retryC:

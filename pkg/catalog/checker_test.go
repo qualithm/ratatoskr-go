@@ -438,3 +438,70 @@ func TestPrewarmEmptyInputsNoop(t *testing.T) {
 		t.Fatalf("unexpected calls: %v", prom.callsByMethod)
 	}
 }
+
+func TestCheckerExpireCachedRefetches(t *testing.T) {
+	t.Parallel()
+	prom := &fakePromClient{metricNames: []string{"up"}}
+	c := newPromChecker(prom)
+	src := finding.Source{File: "f.yaml"}
+
+	got, err := c.CheckPromQL(context.Background(), mustPromQL(t, `late_metric`), src)
+	if err != nil || len(got) == 0 {
+		t.Fatalf("before: findings=%v err=%v, want an unknown-metric finding", got, err)
+	}
+	prom.mu.Lock()
+	prom.metricNames = append(prom.metricNames, "late_metric")
+	prom.mu.Unlock()
+
+	if err := c.ExpireCached(); err != nil {
+		t.Fatalf("ExpireCached: %v", err)
+	}
+	got, err = c.CheckPromQL(context.Background(), mustPromQL(t, `late_metric`), src)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("after: findings=%v err=%v, want none", got, err)
+	}
+	if n := prom.callsByMethod["MetricNames"]; n != 2 {
+		t.Fatalf("MetricNames calls: %d, want 2", n)
+	}
+}
+
+// brokenStore fails Keys or Delete on demand.
+type brokenStore struct {
+	*catalog.MemoryStore
+	keysErr, deleteErr error
+}
+
+func (b brokenStore) Keys() ([]string, error) {
+	if b.keysErr != nil {
+		return nil, b.keysErr
+	}
+	return b.MemoryStore.Keys()
+}
+
+func (b brokenStore) Delete(key string) error {
+	if b.deleteErr != nil {
+		return b.deleteErr
+	}
+	return b.MemoryStore.Delete(key)
+}
+
+func TestCheckerExpireCachedStoreErrors(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("boom")
+	for name, s := range map[string]brokenStore{
+		"keys":   {MemoryStore: catalog.NewMemoryStore(), keysErr: boom},
+		"delete": {MemoryStore: catalog.NewMemoryStore(), deleteErr: boom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newPromChecker(&fakePromClient{metricNames: []string{"up"}})
+			c.Store = s
+			if _, err := c.CheckPromQL(context.Background(), mustPromQL(t, `up`), finding.Source{}); err != nil {
+				t.Fatalf("CheckPromQL: %v", err)
+			}
+			if err := c.ExpireCached(); !errors.Is(err, boom) {
+				t.Fatalf("ExpireCached err = %v, want boom", err)
+			}
+		})
+	}
+}

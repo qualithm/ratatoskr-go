@@ -1,7 +1,9 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -13,7 +15,9 @@ import (
 	"time"
 
 	"github.com/qualithm/ratatoskr-go/internal/cli"
+	"github.com/qualithm/ratatoskr-go/internal/obs"
 	"github.com/qualithm/ratatoskr-go/internal/runner"
+	"github.com/qualithm/ratatoskr-go/pkg/catalog"
 )
 
 // TestWatchModeServesTelemetry boots `validate --watch --listen` against
@@ -203,4 +207,168 @@ func waitFor(t *testing.T, d time.Duration, f func() bool) bool {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return false
+}
+
+// growingPromClient is a Mimir catalog whose metric list can grow while
+// the watcher runs, like an exporter that starts after ratatoskr does.
+type growingPromClient struct {
+	mu      sync.Mutex
+	metrics []string
+}
+
+func (g *growingPromClient) add(name string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.metrics = append(g.metrics, name)
+}
+
+func (g *growingPromClient) MetricNames(context.Context) ([]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.metrics...), nil
+}
+
+func (g *growingPromClient) LabelNames(context.Context, []string) ([]string, error) {
+	return nil, nil
+}
+
+func (g *growingPromClient) LabelValues(context.Context, string, []string) ([]string, error) {
+	return nil, nil
+}
+
+// TestWatchCatalogRefreshSeesNewMetrics checks a metric that appears
+// upstream after the first pass is found on the next refresh tick, well
+// inside the catalog cache's TTL.
+func TestWatchCatalogRefreshSeesNewMetrics(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeRule(t, dir, "late.yaml", `groups:
+  - name: g
+    rules:
+      - alert: A
+        expr: late_metric > 0
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: s, description: d }
+`)
+	prom := &growingPromClient{metrics: []string{"up"}}
+	env, _, stderr := testEnv(t)
+	env.NewMimir = func(string, *http.Client, http.Header) (catalog.PromQLClient, error) {
+		return prom, nil
+	}
+	findings := make(chan int, 64)
+	env.NewRunnerFn = func(ctx context.Context, cfg runner.Config, in runner.Inputs) (*runner.Result, error) {
+		res, err := runner.Run(ctx, cfg, in)
+		if err == nil {
+			findings <- len(res.Findings)
+		}
+		return res, err
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	exit := make(chan int, 1)
+	go func() {
+		exit <- cli.Run(ctx, *env, []string{
+			"validate",
+			"--prometheus-rules", dir,
+			"--prometheus-url", "http://mimir.test",
+			"--watch",
+			"--catalog-refresh", "50ms",
+			"--format", "ndjson",
+			"--output", filepath.Join(t.TempDir(), "out.ndjson"),
+		})
+	}()
+
+	select {
+	case n := <-findings:
+		if n == 0 {
+			t.Fatal("first pass found late_metric before it existed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no first pass; stderr=%s", stderr.String())
+	}
+	prom.add("late_metric")
+
+	deadline := time.After(5 * time.Second)
+	for clean := false; !clean; {
+		select {
+		case n := <-findings:
+			clean = n == 0
+		case <-deadline:
+			t.Fatal("refresh ticks kept reporting late_metric as unknown")
+		}
+	}
+
+	cancel()
+	select {
+	case code := <-exit:
+		if code != cli.ExitOK {
+			t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cli.Run did not return after cancel")
+	}
+}
+
+// keylessStore caches nothing and can't list its keys, so expiring it
+// before a refresh tick fails.
+type keylessStore struct{}
+
+func (keylessStore) Get(string) (catalog.Entry, error) { return catalog.Entry{}, catalog.ErrNotFound }
+func (keylessStore) Put(catalog.Entry) error           { return nil }
+func (keylessStore) Delete(string) error               { return nil }
+func (keylessStore) Keys() ([]string, error)           { return nil, errors.New("cache unreadable") }
+
+func TestWatchCatalogExpireFailureIsLogged(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeRule(t, dir, "ok.yaml", `groups: []`)
+	env, _, _ := testEnv(t)
+	logs := &lockedBuffer{}
+	env.Logger = obs.New(obs.Options{Writer: logs})
+	env.NewMimir = func(string, *http.Client, http.Header) (catalog.PromQLClient, error) {
+		return &growingPromClient{metrics: []string{"up"}}, nil
+	}
+	env.NewFSStore = func(string) catalog.Store { return keylessStore{} }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	exit := make(chan int, 1)
+	go func() {
+		exit <- cli.Run(ctx, *env, []string{
+			"validate",
+			"--prometheus-rules", dir,
+			"--prometheus-url", "http://mimir.test",
+			"--cache-dir", t.TempDir(),
+			"--watch",
+			"--catalog-refresh", "20ms",
+			"--output", filepath.Join(t.TempDir(), "out.ndjson"),
+		})
+	}()
+	if !waitFor(t, 5*time.Second, func() bool { return strings.Contains(logs.String(), "catalog expire failed") }) {
+		cancel()
+		<-exit
+		t.Fatalf("no expire failure logged; logs=%s", logs.String())
+	}
+	cancel()
+	<-exit
+}
+
+// lockedBuffer is a bytes.Buffer safe to read while a logger writes it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
