@@ -126,6 +126,25 @@ func (c *Checker) store() Store {
 	return c.storeDef
 }
 
+// ExpireCached drops every cached catalog entry, so the next check of
+// each query fetches it from upstream again whatever its TTL. A watcher
+// calls it before each catalog-refresh pass: without it, entries younger
+// than the TTL would hide metrics and label values that appeared upstream
+// since they were fetched. Call it between passes, not during one.
+func (c *Checker) ExpireCached() error {
+	s := c.store()
+	keys, err := s.Keys()
+	if err != nil {
+		return fmt.Errorf("catalog: cache keys: %w", err)
+	}
+	for _, k := range keys {
+		if err := s.Delete(k); err != nil {
+			return fmt.Errorf("catalog: cache delete: %w", err)
+		}
+	}
+	return nil
+}
+
 // CheckPromQL returns catalog findings for a single PromQL extraction.
 // src identifies where the expression came from and is copied into every
 // emitted finding; Context.Expr is set to res.Expr.

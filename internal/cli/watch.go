@@ -74,6 +74,7 @@ func runWatch(parent context.Context, env Env, cfg runner.Config, in runner.Inpu
 		OnReady:        tel.SetReady,
 		Debounce:       f.watchDebounce,
 		CatalogRefresh: f.catalogRefresh,
+		OnRefresh:      expireCatalog(env, cfg),
 	})
 	if err != nil {
 		env.Logger.Error("watcher init failed",
@@ -104,6 +105,21 @@ func runWatch(parent context.Context, env Env, cfg runner.Config, in runner.Inpu
 	default:
 	}
 	return ExitOK
+}
+
+// expireCatalog returns the watcher's OnRefresh hook: it drops the
+// checker's cached catalog so a refresh tick refetches it, rather than
+// reusing entries still inside their TTL. Nil when no catalog pass runs.
+func expireCatalog(env Env, cfg runner.Config) func() {
+	if cfg.Checker == nil {
+		return nil
+	}
+	return func() {
+		if err := cfg.Checker.ExpireCached(); err != nil {
+			env.Logger.Error("catalog expire failed",
+				"event", obs.EventError, "stage", "catalog", "error", err.Error())
+		}
+	}
 }
 
 func wrapRun(env Env, cfg runner.Config) watcher.RunFunc {
