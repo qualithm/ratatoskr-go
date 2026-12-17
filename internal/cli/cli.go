@@ -130,6 +130,7 @@ type flags struct {
 
 	prometheusURL string
 	lokiURL       string
+	lokiLookback  time.Duration
 	tempoURL      string
 	promHeaders   stringSlice
 	allowlist     string
@@ -163,6 +164,7 @@ func newFlagSet(name string, env Env) (*flag.FlagSet, *flags) {
 
 	fs.StringVar(&f.prometheusURL, "prometheus-url", "", "base URL of the Mimir/Prometheus query API (required for check/validate online passes)")
 	fs.StringVar(&f.lokiURL, "loki-url", "", "base URL of the Loki query API")
+	fs.DurationVar(&f.lokiLookback, "loki-lookback", catalog.DefaultLokiLookback, "how far back to read Loki label names and values (0 keeps Loki's default)")
 	fs.StringVar(&f.tempoURL, "tempo-url", "", "base URL of the Tempo query API")
 	fs.Var(&f.promHeaders, "prometheus-header", "extra HTTP header on Mimir requests, K=V (repeatable)")
 	fs.StringVar(&f.allowlist, "allowlist", "", "path to an allowlist YAML file")
@@ -339,6 +341,9 @@ func buildChecker(env Env, f *flags) (*catalog.Checker, error) {
 		lc, err := env.NewLoki(f.lokiURL, env.HTTPClient, nil)
 		if err != nil {
 			return nil, fmt.Errorf("loki client: %w", err)
+		}
+		if l, ok := lc.(*catalog.LokiClient); ok {
+			l.Lookback = f.lokiLookback
 		}
 		c.Loki = lc
 		c.LokiSource = f.lokiURL
