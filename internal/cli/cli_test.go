@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -725,5 +728,60 @@ func TestDefaultEnvBuildsTempoClient(t *testing.T) {
 	c, err := env.NewTempo("http://tempo.test", nil, nil)
 	if err != nil || c == nil {
 		t.Fatalf("NewTempo: %v, %v", c, err)
+	}
+}
+
+// TestLokiLookbackFlagSetsWindow checks --loki-lookback reaches the Loki
+// label queries as their start.
+func TestLokiLookbackFlagSetsWindow(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeRule(t, dir, "loki.yaml", `
+groups:
+  - name: g
+    rules:
+      - alert: A
+        expr: sum(rate({namespace="osprey"}[5m]))
+`)
+	var (
+		mu     sync.Mutex
+		starts []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		starts = append(starts, r.URL.Query().Get("start"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":["namespace","osprey"]}`))
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 17, 2, 0, 0, 0, time.UTC)
+	env, stdout, _ := testEnv(t)
+	env.NewLoki = func(baseURL string, hc *http.Client, h http.Header) (catalog.LogQLClient, error) {
+		c, err := catalog.NewLokiClient(baseURL, hc, h)
+		if err != nil {
+			return nil, err
+		}
+		c.Now = func() time.Time { return now }
+		return c, nil
+	}
+	cli.Run(context.Background(), *env, []string{
+		"check",
+		"--loki-rules", dir,
+		"--loki-url", srv.URL,
+		"--loki-lookback", "1h",
+		"--format", "ndjson",
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	want := strconv.FormatInt(now.Add(-time.Hour).UnixNano(), 10)
+	if len(starts) == 0 {
+		t.Fatalf("no Loki requests; stdout=%s", stdout.String())
+	}
+	for _, s := range starts {
+		if s != want {
+			t.Fatalf("start=%s, want %s", s, want)
+		}
 	}
 }
