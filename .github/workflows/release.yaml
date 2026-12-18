@@ -1142,7 +1142,7 @@ jobs:
           echo "Updated lgtm image in values.yaml to: ${TAG}@${DIGEST}"
 
       # The bump writes only the chart's values.yaml, Chart.yaml and, with a
-      # runner image, its tests/; anything else in the cloud checkout (a commit,
+      # runner image or a metric list, its tests/; anything else in the cloud checkout (a commit,
       # a git config change, a hook, a symlink) is not this job's to push.
       - name: Refuse a cloud change outside the chart's values.yaml, Chart.yaml and tests/
         shell: bash
