@@ -19,6 +19,7 @@ FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c
 RUN apk add --no-cache ca-certificates
 
 COPY --from=builder /out/ratatoskr /usr/local/bin/ratatoskr
+COPY LICENSE NOTICE /licenses/
 
 RUN adduser -D -h /home/app app
 USER app

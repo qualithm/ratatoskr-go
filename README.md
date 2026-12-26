@@ -363,4 +363,7 @@ Go 1.26+.
 
 ## License
 
-Apache-2.0
+AGPL-3.0-only, because the LogQL and TraceQL parsers it includes are. See [LICENSE](LICENSE), and
+[NOTICE](NOTICE) for where they come from. Software that imports this library and is passed on, or
+served over a network, has to meet the AGPL's terms too. Running the `ratatoskr` command from your own
+scripts or CI doesn't change your code's license.
