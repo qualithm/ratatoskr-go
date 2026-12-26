@@ -15,5 +15,6 @@ ARG TARGETARCH
 ARG BINARY_NAME=ratatoskr
 
 COPY --chmod=0755 binaries/linux/${TARGETARCH}/${BINARY_NAME} /app
+COPY LICENSE NOTICE /licenses/
 
 ENTRYPOINT ["/app"]
