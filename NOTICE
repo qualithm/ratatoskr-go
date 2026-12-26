@@ -1,0 +1,13 @@
+# NOTICE
+
+Ratatoskr includes two query parsers copied from Grafana's projects, both
+Copyright Grafana Labs and under the GNU Affero General Public License, version
+3 (AGPL-3.0-only):
+
+- https://github.com/qualithm/logql-syntax, from Grafana Loki
+- https://github.com/qualithm/traceql-syntax, from Grafana Tempo
+
+Ratatoskr as a whole is under AGPL-3.0-only. See `LICENSE` for the full license
+text. Its source is at https://github.com/qualithm/ratatoskr-go.
+
+Versions up to 0.2.4 were published with the Apache License by mistake.
