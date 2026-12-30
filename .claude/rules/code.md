@@ -42,15 +42,15 @@ Table-driven with `t.Run`, `t.Parallel()` when independent, `t.TempDir()` for fi
 A behavior change carries tests that cover its new lines (`dx coverage patch` checks them after the
 coverage step); update doc comments, defaults and flags it affects. Run `go mod tidy` after any
 dependency change and commit `go.sum`. Prefer the standard library and justify each new direct
-dependency; no `replace` directives in main modules.
+dependency; no `replace` directives in main modules. Update the README and docs text the change
+makes wrong.
 
 ## Environment variables
 
-Adding or renaming an env var is a two-file change in one commit: declare it in `env-example` and
-classify it in `env-manifest.json` (a per-environment static, a `generate` recipe, or an `obtain`
-pointer to where the value comes from). Run `dx env local` before committing; it fails when a
-required key is missing or empty in `.env`, the one local env file. `*-example` template repos carry
-neither file.
+In a repo with an `env-example`, adding or renaming an env var is a two-file change in one commit:
+declare it there and classify it in `env-manifest.json` (a per-environment static, a `generate`
+recipe, or an `obtain` pointer to where the value comes from). Run `dx env local` before committing;
+it fails when a required key is missing or empty in `.env`, the one local env file.
 
 ## Generated files
 
