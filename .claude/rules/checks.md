@@ -10,8 +10,8 @@ for drift with `dx ci drift`). Run these before committing so CI passes on the f
 
 ```bash
 bash .claude/checks/images.sh
-test -z "$(gofmt -s -l . | tee /dev/stderr)"   # prints unformatted files and fails
-go mod tidy -diff                              # fails on go.mod/go.sum drift; run `go mod tidy` to fix
+bash .claude/checks/gofmt.sh   # prints unformatted files and fails
+go mod tidy -diff              # fails on go.mod/go.sum drift; run `go mod tidy` to fix
 go vet ./...
 go build ./...
 golangci-lint run

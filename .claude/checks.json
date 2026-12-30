@@ -7,7 +7,7 @@
       "dir": "."
     },
     {
-      "run": "test -z \"$(gofmt -s -l . | tee /dev/stderr)\"",
+      "run": "bash .claude/checks/gofmt.sh",
       "timeout": "10m",
       "dir": "."
     },
